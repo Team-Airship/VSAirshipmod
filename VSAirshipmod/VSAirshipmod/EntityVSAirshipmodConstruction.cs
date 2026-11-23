@@ -499,9 +499,9 @@ namespace VSAirshipmod
 		}
 
 		// Token: 0x06001F26 RID: 7974 RVA: 0x001167C0 File Offset: 0x001149C0
-		public override void FromBytes(BinaryReader reader, bool isSync)
+		public override void FromBytes(ref BinarySpanReader reader, bool isSync)
 		{
-			base.FromBytes(reader, isSync);
+			base.FromBytes(ref reader, isSync);
 			this.loadWildcards();
 		}
 
