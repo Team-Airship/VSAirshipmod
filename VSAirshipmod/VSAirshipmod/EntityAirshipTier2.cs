@@ -95,6 +95,7 @@ namespace VSAirshipmod
 
         private bool TemporalFuelJustSpent = false;
         private long TemporalFuelSpentTimestamp = 0;
+        private long lastTemporalFuelSyncMs = 0;
 
         private bool CoalFuelJustSpent = false;
         private long CoalFuelSpentTimestamp = 0;
@@ -868,7 +869,7 @@ namespace VSAirshipmod
                     angularMotion = 0;
                     animForward = animPropeller = false;
                 }
-                else if (horizontalMotionActive)
+                else if (horizontalMotionActive && Api.Side == EnumAppSide.Server)
                 {
                     TemporalFuelUsage -= (long)(dt * 1000f);
 
@@ -882,11 +883,14 @@ namespace VSAirshipmod
 
                         WatchedAttributes.MarkPathDirty("TemporalGearCount");
                         WatchedAttributes.MarkPathDirty("TemporalFuelUsage");
+                        lastTemporalFuelSyncMs = World.ElapsedMilliseconds;
 
-                        if (Api.Side == EnumAppSide.Server)
-                        {
-                            World.PlaySoundAt(new AssetLocation("game:sounds/effect/latch"), this);
-                        }
+                        World.PlaySoundAt(new AssetLocation("game:sounds/effect/latch"), this);
+                    }
+                    else if (World.ElapsedMilliseconds - lastTemporalFuelSyncMs >= 1000)
+                    {
+                        lastTemporalFuelSyncMs = World.ElapsedMilliseconds;
+                        WatchedAttributes.MarkPathDirty("TemporalFuelUsage");
                     }
                 }
             }
@@ -969,6 +973,7 @@ namespace VSAirshipmod
                         if (TemporalGearCount == 0)
                         {
                             TemporalFuelUsage = MinutesPerGear * 60 * 1000;
+                            WatchedAttributes.MarkPathDirty("TemporalFuelUsage");
                         }
                         TemporalGearCount = Math.Min(3, TemporalGearCount + 1);
                         WatchedAttributes.MarkPathDirty("TemporalGearCount");
