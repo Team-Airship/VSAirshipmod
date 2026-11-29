@@ -1,6 +1,8 @@
-﻿using System.Collections.Generic;
+﻿using System;
+using System.Collections.Generic;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
+using Vintagestory.API.Common.Entities;
 using Vintagestory.API.Config;
 using Vintagestory.API.MathTools;
 using Vintagestory.API.Server;
@@ -13,6 +15,7 @@ namespace Vintagestory.GameContent
     public class EntityAirshipSeat : EntityRideableSeat
     {
         public override EnumMountAngleMode AngleMode => config.AngleMode;
+        protected override bool ApplyEntityRenderAnglesToSeatPosition => false;
         Dictionary<string, string> animations => (Entity as EntityAirship).MountAnimations;
         public string actionAnim;
 
@@ -51,25 +54,119 @@ namespace Vintagestory.GameContent
 
         public override bool CanUnmount(EntityAgent entityAgent)
         {
-                //bool can = !(Entity as EntityAirship).IsFlying || controls.Sprint || controls.ShiftKey;
-                //if (!can){
-                //    (entityAgent.Api as ICoreClientAPI)?.TriggerIngameError(this,"Can't_Dismount","Can't dismount in air without pressing Sprint key");
-                //}
+            if (entityAgent.Alive && Entity?.GetBehavior<EntityBehaviorKinematicCollider>() != null)
+            {
+                return TryGetExitPosition(entityAgent, out _);
+            }
             return base.CanUnmount(entityAgent);
+        }
+
+        public bool TryGetExitPosition(EntityAgent entityAgent, out EntityPos exitPos)
+        {
+            exitPos = SeatPosition.Copy();
+            var airship = Entity as EntityAirship;
+            if (airship == null) return false;
+
+            ColliderTransform transform = airship.GetKinematicColliderTransform();
+            IWorldAccessor world = entityAgent.World;
+            Cuboidf originBox = entityAgent.OriginCollisionBox;
+            var kc = airship.GetBehavior<EntityBehaviorKinematicCollider>();
+            bool hasCollider = world.CollisionScene.TryGetCollider(kc?.ColliderId ?? 0, out Collider collider);
+            if (hasCollider)
+            {
+                collider = collider.WithTransform(airship.Pos.Dimension, transform);
+                if (!collider.CanCarryEntities || !new CollisionQueryFilter(CollisionLayer.Entity, CollisionLayer.All, 0L, 0L).Matches(collider))
+                {
+                    hasCollider = false;
+                }
+            }
+
+            // Candidate exit XY positions: 1) inward toward centerline, 2) seat position, 3) airship center
+            Vec3d seatPos = SeatPosition.XYZ;
+            Vec3d centerPos = airship.Pos.XYZ;
+            Vec3d toCenter = new Vec3d(centerPos.X - seatPos.X, 0, centerPos.Z - seatPos.Z);
+            double len = toCenter.Length();
+            Vec3d inwardPos = len > 0.05
+                ? new Vec3d(seatPos.X + toCenter.X / len * 0.45, seatPos.Y, seatPos.Z + toCenter.Z / len * 0.45)
+                : seatPos.Clone();
+
+            Vec3d[] candidates = new[]
+            {
+                inwardPos,
+                seatPos,
+                new Vec3d(centerPos.X, seatPos.Y, centerPos.Z)
+            };
+
+            for (int ci = 0; ci < candidates.Length; ci++)
+            {
+                var cand = candidates[ci];
+                EntityPos testPos = SeatPosition.Copy();
+                testPos.SetPos(cand);
+
+                if (hasCollider)
+                {
+                    double startY = testPos.Y + 1.2 - originBox.Y1;
+                    Cuboidd box = originBox.ToDouble().Translate(testPos.X, startY, testPos.Z);
+                    double sweepDist = originBox.Height + 1.8;
+                    bool hit = collider.TrySweepAABB(box, 0.0, -sweepDist, 0.0, out double fraction);
+                    if (hit)
+                    {
+                        testPos.Y = startY - sweepDist * fraction + 0.02;
+                    }
+                    else
+                    {
+                        testPos.Y += 1.0;
+                    }
+
+                    box.SetAndTranslate(originBox, testPos.X, testPos.Y, testPos.Z);
+                    bool colIntersects = collider.Intersects(box);
+                    bool blockCol = world.CollisionTester.IsColliding(world.BlockAccessor, originBox, testPos.XYZ, testPos.Dimension, alsoCheckTouch: false);
+                    bool sceneCol = world.CollisionScene.IntersectsAny(originBox.ToDouble().Translate(testPos.X, testPos.Y, testPos.Z), testPos.Dimension, alsoCheckTouch: false, new CollisionQueryFilter(CollisionLayer.Entity, CollisionLayer.All, 0L, airship.EntityId));
+                    if (colIntersects || blockCol || sceneCol)
+                    {
+                        continue;
+                    }
+                }
+                else
+                {
+                    testPos.Y += 1.0;
+                    if (world.CollisionTester.IsColliding(world.BlockAccessor, originBox, testPos.XYZ, testPos.Dimension, alsoCheckTouch: false)) continue;
+                    if (world.CollisionScene.IntersectsAny(originBox.ToDouble().Translate(testPos.X, testPos.Y, testPos.Z), testPos.Dimension, alsoCheckTouch: false, new CollisionQueryFilter(CollisionLayer.Entity, CollisionLayer.All, 0L, airship.EntityId))) continue;
+                }
+
+                exitPos = testPos;
+                return true;
+            }
+
+            // Fallback: place slightly above seat so player never spawns under the hull
+            exitPos = SeatPosition.Copy();
+            exitPos.Y += 1.0;
+            return true;
         }
 
         public override void DidMount(EntityAgent entityAgent)
         {
             base.DidMount(entityAgent);
-
             entityAgent.AnimManager.StartAnimation(config.Animation ?? animations["idle"]);
         }
 
         public override void DidUnmount(EntityAgent entityAgent)
         {
+            EntityPos exitPos = null;
+            bool teleported = false;
+            if (Entity?.GetBehavior<EntityBehaviorKinematicCollider>() != null)
+            {
+                teleported = TryGetExitPosition(entityAgent, out exitPos);
+                if (teleported)
+                {
+                    entityAgent.Pos.SetPos(exitPos);
+                    entityAgent.Pos.Motion.Set(0.0, 0.0, 0.0);
+                }
+            }
+
             if (Passenger != null)
             {
-                foreach ((string key,string animation) in animations)
+                foreach ((string key, string animation) in animations)
                 {
                     Passenger.AnimManager?.StopAnimation(animation);
                 }
@@ -78,10 +175,27 @@ namespace Vintagestory.GameContent
             }
 
             base.DidUnmount(entityAgent);
+
+            if (teleported)
+            {
+                var kc = Entity.GetBehavior<EntityBehaviorKinematicCollider>();
+                var airship = Entity as EntityAirship;
+                bool standing = airship != null && (entityAgent.GetBehavior<EntityBehaviorControlledPhysics>()?.TryStandOnCollider(kc?.ColliderId ?? 0, airship.GetKinematicColliderTransform(), resetMountedCollisionBox: true) ?? false);
+                entityAgent.OnGround = standing;
+                entityAgent.Swimming = false;
+                entityAgent.FeetInLiquid = false;
+                if (!standing)
+                {
+                    entityAgent.Pos.Motion.Set(Entity.Pos.Motion);
+                }
+                entityAgent.PhysicsUpdateWatcher?.Invoke(0f, entityAgent.Pos.XYZ);
+            }
         }
 
         protected override void tryTeleportToFreeLocation()
         {
+            if (Entity?.GetBehavior<EntityBehaviorKinematicCollider>() != null) return;
+
             var world = Passenger.World;
             var ba = Passenger.World.BlockAccessor;
 
@@ -139,19 +253,16 @@ namespace Vintagestory.GameContent
 
         internal void onControls(EnumEntityAction action, bool on, ref EnumHandling handled)
         {
-
-            if (Entity?.Api is ICoreClientAPI capi)
-            {
-                if (capi.World.Player.Entity == Passenger && action == EnumEntityAction.Sneak && (Entity as EntityAirship).IsFlying)
-                    capi.TriggerIngameError(this, "dismountwarnining", Lang.Get("vsairshipmod:dismount-warning"));
-                return;
-            }
-
             if (action != EnumEntityAction.Sneak || !on) return;
 
             var airship = Entity as EntityAirship;
             var agent = Passenger as EntityAgent;
             if (airship == null || agent == null) return;
+
+            if (Entity?.Api is ICoreClientAPI capi && capi.World.Player.Entity == Passenger && airship.IsFlying)
+            {
+                capi.TriggerIngameError(this, "dismountwarnining", Lang.Get("vsairshipmod:dismount-warning"));
+            }
 
             //If not flying single tap dismounts immediately
             if (!airship.IsFlying)

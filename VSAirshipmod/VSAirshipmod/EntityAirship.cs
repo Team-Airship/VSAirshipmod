@@ -230,10 +230,30 @@ namespace VSAirshipmod
 
 
     //public class EntityAirship : Entity, IRenderer, ISeatInstSupplier, IMountableListener // yep this is how you do it dont derive from boat or you get boat sounds
-    public class EntityAirship : Entity, IRenderer, ISeatInstSupplier, IMountableListener
+    public class EntityAirship : Entity, IRenderer, ISeatInstSupplier, IMountableListener, IKinematicColliderTransformProvider
     {
+        private double[] colliderRotation;
+
+        public virtual ColliderTransform GetKinematicColliderTransform()
+        {
+            EntityPos pos = Pos;
+            double[] rot = colliderRotation ?? (colliderRotation = Quaterniond.Create());
+            rot[0] = 0.0;
+            rot[1] = 0.0;
+            rot[2] = 0.0;
+            rot[3] = 1.0;
+            Quaterniond.RotateX(rot, rot, pos.Pitch);
+            Quaterniond.RotateY(rot, rot, pos.Yaw + (float)Math.PI / 2f);
+            Quaterniond.RotateZ(rot, rot, pos.Roll);
+            Quaterniond.RotateY(rot, rot, -(float)Math.PI / 2f);
+
+            ColliderTransform temp = new ColliderTransform(0.0, 0.0, 0.0, rot[0], rot[1], rot[2], rot[3]);
+            double pivotY = SelectionBox.Y2 / 2f;
+            temp.TransformPoint(0.0, pivotY, 0.0, out double wx, out double wy, out double wz);
+            return new ColliderTransform(pos.X - wx, pos.Y + pivotY - wy, pos.Z - wz, rot[0], rot[1], rot[2], rot[3]);
+        }
         public override double FrustumSphereRadius => base.FrustumSphereRadius * 2;
-        public override bool IsCreature => true; // For RepulseAgents behavior to work
+        public override bool IsCreature => false; // Inanimate vehicle; true causes player repulseagents to push players off deck
 
         // current forward speed
         public double ForwardSpeed = 0.0;
@@ -360,8 +380,21 @@ namespace VSAirshipmod
         public bool IsEmptyOfPlayers()
         {
             var bhs = GetBehavior<EntityBehaviorSeatable>();
-            //var bhr = GetBehavior<EntityBehaviorRideableAccessories>();
-            return !bhs.AnyMounted();
+            if (bhs.AnyMounted()) return false;
+
+            var kc = GetBehavior<EntityBehaviorKinematicCollider>();
+            if (kc != null && kc.ColliderId != 0 && World?.AllPlayers != null)
+            {
+                foreach (var plr in World.AllPlayers)
+                {
+                    var phys = plr?.Entity?.GetBehavior<EntityBehaviorControlledPhysics>();
+                    if (phys != null && phys.StandingColliderId == kc.ColliderId)
+                    {
+                        return false;
+                    }
+                }
+            }
+            return true;
         }
 
         public override void OnEntityDespawn(EntityDespawnData despawn)

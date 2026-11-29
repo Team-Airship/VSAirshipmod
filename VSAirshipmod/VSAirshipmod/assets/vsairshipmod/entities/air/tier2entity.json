@@ -74,6 +74,14 @@
     "z": 2
   },
   "behaviorConfigs": {
+    "kinematiccollider": {
+      "collisionShape": {
+        "base": "entity/tier2-collider"
+      },
+      "carryEntities": true,
+      "keepsSupportedEntitiesDry": true,
+      "rotateWithEntity": true
+    },
     "passivephysicsmultibox": {
       "collisionBoxes": [
         {
@@ -559,12 +567,9 @@
       }
     },
     "behaviors": [
-      {
-        "code": "repulseagents",
-        "movable": false
-      },
       { "code": "passivephysicsmultibox" },
       { "code": "interpolateposition" },
+      { "code": "kinematiccollider" },
       { "code": "selectionboxes" },
       { "code": "rideableaccessories" },
       { "code": "creaturecarrier" },
@@ -575,8 +580,8 @@
   },
   "server": {
     "behaviors": [
-      { "code": "repulseagents", "movable": false },
       { "code": "passivephysicsmultibox" },
+      { "code": "kinematiccollider" },
       { "code": "selectionboxes" },
       { "code": "rideableaccessories" },
       { "code": "creaturecarrier" },
